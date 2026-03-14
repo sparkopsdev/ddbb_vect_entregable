@@ -7,12 +7,12 @@ class Settings(BaseSettings):
 
     weaviate_url: str = Field(default='http://localhost', alias='WEAVIATE_URL')
     weaviate_port: int = Field(default=8080, alias='WEAVIATE_PORT')
-    weaviate_grpc_port: int = Field(default='5005', alias='WEAVIATE_GRPC_PORT')
+    weaviate_grpc_port: int = Field(default='50051', alias='WEAVIATE_GRPC_PORT')
     weaviate_api_key: str | None = Field(default=None, alias='WEAVIATE_API_KEY')
     weaviate_collection: str = Field(default='ContentChunk', alias='WEAVIATE_COLLECTION')
 
     gemini_api_key: str = Field(alias='GEMINI_API_KEY')
-    gemini_model: str = Field(default='gemini-1.5-pro', alias='GEMINI_MODEL')
+    gemini_model: str = Field(default='gemini-2.5-flash', alias='GEMINI_MODEL')
 
     embedding_model: str = Field(default='BAAI/bge-m3', alias='EMBEDDING_MODEL')
     reranker_model: str = Field(default='BAAI/bge-reranker-v2-m3', alias='RERANKER_MODEL')

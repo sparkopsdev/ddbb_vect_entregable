@@ -9,13 +9,13 @@ Este proyecto combina un pipeline de ingesta incremental con recuperación híbr
 - **Embeddings**: `BAAI/bge-m3`, elegido por su buen rendimiento multilingüe y su encaje con recuperación híbrida.
 - **Re-ranker**: `BAAI/bge-reranker-v2-m3`, para reordenar candidatos y mejorar la precisión final.
 - **Base de datos vectorial**: **Weaviate**, usada para almacenamiento, filtros por metadatos y búsqueda híbrida.
-- **LLM**: **Gemini 2.5 Flash**, utilizado para sintetizar el contexto recuperado y generar la respuesta final.
+- **LLM**: **Gemini** (configurable; por defecto `gemini-2.5-flash` en `.env.example`), utilizado para sintetizar el contexto recuperado y generar la respuesta final.
 - **API**: **FastAPI**, para exponer endpoints de consulta e ingesta.
 - **Scheduler**: **APScheduler**, para automatizar refrescos periódicos del corpus.
 
 ## Qué hace este proyecto
 
-1. Ingiere datos desde conectores como RSS, APIs o webhooks.
+1. Ingiere datos desde conectores RSS (con un conector de ejemplo implementado).
 2. Normaliza, deduplica y trocea documentos.
 3. Genera embeddings y realiza upsert en Weaviate.
 4. Responde preguntas con búsqueda híbrida, re-ranking y generación con Gemini.
@@ -67,11 +67,9 @@ Variables principales esperadas:
 * `WEAVIATE_COLLECTION`
 * `GEMINI_API_KEY`
 * `GEMINI_MODEL`
-* `GEMINI_THINKING_BUDGET`
 * `EMBEDDING_MODEL`
 * `RERANKER_MODEL`
 * `RSS_FEEDS`
-* `FETCH_LOOKBACK_MINUTES`
 * `RETENTION_HOURS`
 * `TOP_K`
 * `FINAL_K`
@@ -99,7 +97,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edita `.env` y añade, como mínimo, tu clave de Gemini en `GEMINI_API_KEY`.
+Edita `.env` y añade, como mínimo, tu clave de Gemini en `GEMINI_API_KEY`. Si no defines `GEMINI_MODEL`, el código usa como valor por defecto `gemini-1.5-flash`.
 
 ### 4) Crear la colección
 
@@ -137,15 +135,11 @@ Una vez arrancada la API, puedes enviar preguntas al endpoint correspondiente de
 
 ### Refresco periódico
 
-El scheduler permite automatizar la ingesta para mantener el índice al día. La frecuencia dependerá del caso de uso:
-
-* noticias: cada pocos minutos,
-* alertas o eventos frecuentes: intervalos cortos,
-* datos muy volátiles: combinar RAG con consulta directa a la API fuente.
+El scheduler permite automatizar la ingesta para mantener el índice al día. En el código actual, el job periódico está configurado cada **5 minutos**. Para otros casos de uso, esa frecuencia tendría que ajustarse en `app/jobs/scheduler.py`.
 
 ## Observaciones
 
-* Este repositorio es un **esqueleto funcional orientativo**. Necesita credenciales válidas y conectores reales para un entorno de producción.
+* Este repositorio es un **esqueleto funcional orientativo**. Necesita credenciales válidas y conectores reales adicionales para un entorno de producción; en el codebase actual el conector implementado es RSS.
 * Para preguntas que exigen el dato más reciente en segundos, como marcadores en vivo o precios, conviene combinar este RAG con una llamada directa a la API fuente.
 * El LLM no actúa como fuente de verdad: su función es sintetizar únicamente el contexto recuperado.
 * El diseño está pensado para crecer hacia una arquitectura más robusta con versionado, trazabilidad y métricas de retrieval.

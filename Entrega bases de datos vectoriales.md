@@ -7,7 +7,7 @@ Este documento describe el diseño de un sistema RAG (Retrieval-Augmented Genera
 - Embeddings: **BAAI/bge-m3**
 - Re-ranker: **BAAI/bge-reranker-v2-m3**
 - Base de datos vectorial: **Weaviate**
-- LLM: **Gemini 2.5 Flash**
+- LLM: **Gemini**
 - API: **FastAPI**
 - Scheduler: **APScheduler**
 
@@ -25,9 +25,7 @@ Frente a FAISS o Chroma, que funcionan muy bien para prototipos o entornos más 
 
 ### Índice
 
-Inicialmente utilizaría un índice flat (brute-force), o el modo dynamic si quisiera automatizar la transición posterior. Mi motivo es que, en una primera fase, el corpus activo puede mantenerse relativamente pequeño gracias a políticas de retención y expiración de contenido. En ese escenario, brute-force me da la máxima calidad de recuperación y simplifica la evaluación del sistema.
-
-En el futuro cambiaría a HNSW cuando el volumen de chunks creciera y la latencia empezara a afectar a la experiencia de usuario. El criterio de cambio sería operativo: por ejemplo, si el corpus activo supera varios cientos de miles de fragmentos o si el tiempo de respuesta p95 deja de ser aceptable.
+En la implementación desarrollada se utiliza directamente un índice **HNSW** al crear la colección en Weaviate. Esta elección encaja bien con un prototipo operativo que quiere mantener buen rendimiento de búsqueda desde el principio sin introducir complejidad adicional de migración de índice.
 
 ### Organización de datos
 
@@ -57,13 +55,13 @@ Cada chunk tendría un identificador determinista para permitir upsert limpio. A
 
 ### Adquisición de datos
 
-Diseñaría la actualización como una tubería continua de cinco etapas: adquisición, normalización, deduplicación/versionado, embeddings e indexación.
+La actualización se articula como una tubería continua de cinco etapas: adquisición, normalización, deduplicación, embeddings e indexación.
 
-Las nuevas fuentes de información se adquirirían mediante conectores específicos: RSS y feeds para noticias, APIs oficiales para datos estructurados (por ejemplo, precios o resultados), y webhooks cuando la fuente los ofrezca. Cada conector transformaría su salida a un formato canónico común para que el resto del pipeline no dependa del proveedor.
+En el código actual se implementa un conector específico de **RSS** como ejemplo funcional. El esquema de datos admite otros tipos de fuente (`api`, `webhook`, `manual`), pero esos conectores no están desarrollados todavía en esta base de código.
 
 ### Frecuencia
 
-La frecuencia de actualización dependería del dominio. Para noticias usaría ciclos cada 2–5 minutos. Para resultados deportivos o precios, si se requiere casi tiempo real, combinaría el RAG con consultas directas a la API fuente cada 15–60 segundos. Esta distinción es importante: la base vectorial sirve muy bien para contexto, historial y explicaciones, pero no siempre debe ser la única fuente de verdad para valores que cambian cada pocos segundos.
+En la implementación actual, el scheduler ejecuta la ingesta cada **5 minutos**, una cadencia razonable para el caso de noticias cubierto por el conector RSS. Para dominios que exijan menor latencia, sería recomendable complementar el sistema con consultas directas a la fuente y parametrizar esa frecuencia.
 
 Los embeddings de la nueva información se generarían en micro-lotes. Solo recalcularía embeddings cuando el contenido realmente cambie. Si una noticia o evento mantiene el mismo texto normalizado y el mismo hash, reutilizaría el vector anterior.
 
@@ -88,12 +86,12 @@ Los embeddings de la nueva información se generarían en micro-lotes. Solo reca
 
 ## 4. Integración con el LLM
 
-Uso **Gemini 2.5 Flash** por su equilibrio entre calidad, latencia y coste, y porque dispone de una API con nivel gratuito suficiente para prototipos y pruebas académicas. En esta arquitectura RAG, el LLM no actúa como fuente de verdad, sino como generador que sintetiza el contexto recuperado desde la base vectorial.
+La implementación utiliza **Gemini** a través de `google.generativeai`, con el modelo resuelto por configuración (`GEMINI_MODEL`). En `.env.example` se propone `gemini-2.5-flash`. En esta arquitectura RAG, el LLM no actúa como fuente de verdad, sino como generador que sintetiza el contexto recuperado desde la base vectorial.
 
 ### Flujo completo
 
 1. El usuario hace una pregunta.
-2. Se detectan intención, entidades y restricciones temporales.
+2. Se recibe la pregunta del usuario y, opcionalmente, filtros de metadatos.
 3. Se embebe la consulta.
 4. Se ejecuta búsqueda híbrida en Weaviate.
 5. Se aplica re-ranking.
@@ -106,28 +104,28 @@ Uso **Gemini 2.5 Flash** por su equilibrio entre calidad, latencia y coste, y po
 - filtros por metadatos,
 - re-ranking,
 - diversidad de fuentes,
-- sesgo por recencia,
-- umbral mínimo de confianza,
-- compresión de contexto.
+- re-ranking de candidatos con `BAAI/bge-reranker-v2-m3`,
+- filtrado por metadatos en Weaviate (cuando se proporciona),
+- construcción de contexto concatenando los fragmentos finales para el prompt.
 
 ## 5. Arquitectura
 
 ```mermaid
 flowchart TD
-    A[Fuentes: RSS / APIs / Webhooks] --> B[Ingesta]
+    A[Fuentes: RSS] --> B[Ingesta]
     B --> C[Normalización y limpieza]
-    C --> D[Deduplicación y versionado]
+    C --> D[Deduplicación]
     D --> E[Chunking]
     E --> F[Embeddings BGE-M3]
     F --> G[Weaviate]
     G --> H[Recuperación híbrida]
     H --> I[Re-ranking]
     I --> J[Construcción de contexto]
-    J --> K[Gemini]
+    J --> K[Gemini configurable]
     K --> L[Respuesta final con fuentes]
     M[Scheduler] --> B
 ```
-> Si no tienes el plugin de Mermaid activo en tu visualizador de Markdown, la imagen está en `./pipeline/Diagrama.png`
+> Si no tienes el plugin de Mermaid activo en tu visualizador de Markdown, la imagen está en `./app/pipeline/Diagrama.png`
 
 ## Código desarrollado:
 
@@ -143,4 +141,4 @@ El repositorio base incluye:
 
 ## Conclusión
 
-La solución propuesta combina embeddings multilingües, búsqueda híbrida, re-ranking y un LLM desacoplado para construir un sistema RAG capaz de responder sobre información cambiante. La clave del diseño no está únicamente en el modelo generativo, sino en la estrategia de actualización, deduplicación, versionado y control de frescura de los datos. Esta arquitectura permite construir un prototipo funcional y, al mismo tiempo, deja preparada una base sólida para una evolución posterior hacia un entorno más cercano a producción.
+La solución propuesta combina embeddings multilingües, búsqueda híbrida, re-ranking y un LLM desacoplado para construir un sistema RAG capaz de responder sobre información cambiante. En el estado actual del codebase, la base funcional está orientada a ingestar RSS, deduplicar, indexar en Weaviate y responder consultas con re-ranking y generación condicionada por contexto. Esta arquitectura permite construir un prototipo funcional y, al mismo tiempo, deja preparada una base sólida para una evolución posterior hacia un entorno más cercano a producción.
